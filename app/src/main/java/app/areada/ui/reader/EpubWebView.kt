@@ -27,6 +27,91 @@ import app.areada.reader.epub.RenderedChapter
 import java.io.ByteArrayInputStream
 import kotlin.math.abs
 
+/**
+ * Menyuntikkan CSS theme ke dalam HTML EPUB.
+ *
+ * Ini diperlukan karena MaterialTheme Compose tidak otomatis
+ * mempengaruhi isi HTML yang ditampilkan oleh WebView.
+ */
+private fun applyReaderThemeToHtml(
+    html: String,
+    palette: ReaderRenderPalette,
+): String {
+    val css = """
+        <style id="areada-reader-theme">
+            html {
+                background-color: ${palette.backgroundHex} !important;
+            }
+
+            html,
+            body {
+                background-color: ${palette.backgroundHex} !important;
+                color: ${palette.textHex} !important;
+            }
+
+            body,
+            p,
+            div,
+            span,
+            li,
+            blockquote,
+            pre,
+            code,
+            td,
+            th,
+            h1,
+            h2,
+            h3,
+            h4,
+            h5,
+            h6,
+            strong,
+            b,
+            em,
+            i,
+            small,
+            label {
+                color: ${palette.textHex} !important;
+            }
+
+            a,
+            a:visited {
+                color: ${palette.accentHex} !important;
+            }
+
+            hr {
+                border-color: ${palette.mutedHex} !important;
+            }
+
+            ::selection {
+                background-color: ${palette.accentHex} !important;
+                color: ${palette.backgroundHex} !important;
+            }
+        </style>
+    """.trimIndent()
+
+    return if (html.contains("</head>", ignoreCase = true)) {
+        html.replace(
+            "</head>",
+            "$css</head>",
+            ignoreCase = true,
+        )
+    } else {
+        """
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta charset="utf-8">
+            $css
+        </head>
+        <body>
+            $html
+        </body>
+        </html>
+        """.trimIndent()
+    }
+}
+
 @Composable
 internal fun EpubWebView(
     chapter: RenderedChapter,
@@ -52,21 +137,57 @@ internal fun EpubWebView(
     searchBackwards: Boolean,
     onSearchResult: (current: Int, count: Int) -> Unit,
 ) {
-    val backgroundColor = AndroidColor.parseColor(renderPalette.backgroundHex)
+    val backgroundColor = AndroidColor.parseColor(
+        renderPalette.backgroundHex
+    )
+
+    /*
+     * HTML EPUB yang sudah diberi CSS theme.
+     */
+    val themedHtml = applyReaderThemeToHtml(
+        chapter.html,
+        renderPalette,
+    )
+
     val latestScrollRequest by rememberUpdatedState(scrollRequest)
     val latestNavigationMode by rememberUpdatedState(navigationMode)
-    val latestOnScrollProgressChange by rememberUpdatedState(onScrollProgressChange)
-    val latestOnScrollabilityChange by rememberUpdatedState(onScrollabilityChange)
+    val latestOnScrollProgressChange by rememberUpdatedState(
+        onScrollProgressChange
+    )
+    val latestOnScrollabilityChange by rememberUpdatedState(
+        onScrollabilityChange
+    )
     val latestOnReaderTap by rememberUpdatedState(onReaderTap)
     val latestOnSwipePrevious by rememberUpdatedState(onSwipePrevious)
     val latestOnSwipeNext by rememberUpdatedState(onSwipeNext)
     val latestOnNoteOpen by rememberUpdatedState(onNoteOpen)
-    val latestOnOpenExternalLink by rememberUpdatedState(onOpenExternalLink)
-    val latestOnOpenLocalHref by rememberUpdatedState(onOpenLocalHref)
-    val latestOnSearchResult by rememberUpdatedState(onSearchResult)
-    val latestScrollEventId by rememberUpdatedState(scrollEventId)
-    val latestScrollEventPixels by rememberUpdatedState(scrollEventPixels)
-    val chapterSignature = "${chapter.baseUrl}#${chapter.html.hashCode()}"
+    val latestOnOpenExternalLink by rememberUpdatedState(
+        onOpenExternalLink
+    )
+    val latestOnOpenLocalHref by rememberUpdatedState(
+        onOpenLocalHref
+    )
+    val latestOnSearchResult by rememberUpdatedState(
+        onSearchResult
+    )
+    val latestScrollEventId by rememberUpdatedState(
+        scrollEventId
+    )
+    val latestScrollEventPixels by rememberUpdatedState(
+        scrollEventPixels
+    )
+
+    /*
+     * Theme dimasukkan ke signature.
+     *
+     * Jadi ketika LIGHT -> DARK atau DARK -> SEPIA,
+     * WebView akan memuat ulang HTML dengan CSS baru.
+     */
+    val chapterSignature =
+        "${chapter.baseUrl}#${chapter.html.hashCode()}" +
+            "#${renderPalette.backgroundHex}" +
+            "#${renderPalette.textHex}" +
+            "#${renderPalette.accentHex}"
 
     AndroidView(
         factory = { context ->
@@ -75,72 +196,150 @@ internal fun EpubWebView(
                 var lastProgressAt = 0L
                 var lastCanScroll: Boolean? = null
                 var lastNoteOpenAt = 0L
+
                 val openNote: (String) -> Unit = { note ->
                     lastNoteOpenAt = SystemClock.uptimeMillis()
                     latestOnNoteOpen(note)
                 }
+
                 fun publishScrollState(force: Boolean = false) {
-                    val (progress, canScroll) = epubWebViewScrollState(this)
+                    val (progress, canScroll) =
+                        epubWebViewScrollState(this)
+
                     val now = SystemClock.uptimeMillis()
-                    if (force || abs(progress - lastProgress) >= 0.002f || now - lastProgressAt >= 32L) {
+
+                    if (
+                        force ||
+                        abs(progress - lastProgress) >= 0.002f ||
+                        now - lastProgressAt >= 32L
+                    ) {
                         lastProgress = progress
                         lastProgressAt = now
                         latestOnScrollProgressChange(progress)
                     }
-                    if (force || lastCanScroll != canScroll) {
+
+                    if (
+                        force ||
+                        lastCanScroll != canScroll
+                    ) {
                         lastCanScroll = canScroll
                         latestOnScrollabilityChange(canScroll)
                     }
                 }
+
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    setLayerType(
+                        View.LAYER_TYPE_HARDWARE,
+                        null,
+                    )
                 } else {
-                    setLayerType(View.LAYER_TYPE_NONE, null)
+                    setLayerType(
+                        View.LAYER_TYPE_NONE,
+                        null,
+                    )
                 }
+
                 setBackgroundColor(backgroundColor)
+
                 isVerticalScrollBarEnabled = false
-                scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
+                scrollBarStyle =
+                    View.SCROLLBARS_INSIDE_OVERLAY
                 isScrollbarFadingEnabled = false
+
                 settings.javaScriptEnabled = true
                 settings.loadsImagesAutomatically = true
                 settings.blockNetworkLoads = true
                 settings.allowFileAccess = true
                 settings.allowContentAccess = true
+
                 @Suppress("DEPRECATION")
                 settings.allowFileAccessFromFileURLs = true
+
                 @Suppress("DEPRECATION")
                 settings.allowUniversalAccessFromFileURLs = false
+
                 settings.loadWithOverviewMode = true
                 settings.domStorageEnabled = true
                 settings.useWideViewPort = true
                 settings.builtInZoomControls = true
                 settings.displayZoomControls = false
                 settings.setSupportZoom(true)
-                addJavascriptInterface(NoteBridge(openNote), "AreadaNote")
-                setFindListener { activeMatchOrdinal, numberOfMatches, isDoneCounting ->
+
+                addJavascriptInterface(
+                    NoteBridge(openNote),
+                    "AreadaNote",
+                )
+
+                setFindListener {
+                        activeMatchOrdinal,
+                        numberOfMatches,
+                        isDoneCounting,
+                    ->
                     if (isDoneCounting) {
                         latestOnSearchResult(
-                            if (numberOfMatches > 0) activeMatchOrdinal + 1 else 0,
+                            if (numberOfMatches > 0) {
+                                activeMatchOrdinal + 1
+                            } else {
+                                0
+                            },
                             numberOfMatches,
                         )
                     }
                 }
 
                 webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView, url: String?) {
-                        restoreWebViewScroll(view, initialScrollFraction)
+
+                    override fun onPageFinished(
+                        view: WebView,
+                        url: String?,
+                    ) {
+                        /*
+                         * Pastikan background native WebView
+                         * mengikuti theme.
+                         */
+                        view.setBackgroundColor(
+                            backgroundColor
+                        )
+
+                        restoreWebViewScroll(
+                            view,
+                            initialScrollFraction,
+                        )
+
                         latestScrollRequest?.let { request ->
-                            applyEpubScrollRequest(view, request.progress)
+                            applyEpubScrollRequest(
+                                view,
+                                request.progress,
+                            )
                         }
-                        view.postDelayed({ publishScrollState(force = true) }, 170L)
-                        view.postDelayed({ publishScrollState(force = true) }, 360L)
+
+                        view.postDelayed(
+                            {
+                                publishScrollState(
+                                    force = true
+                                )
+                            },
+                            170L,
+                        )
+
+                        view.postDelayed(
+                            {
+                                publishScrollState(
+                                    force = true
+                                )
+                            },
+                            360L,
+                        )
+
                         injectNoteHandler(view)
+
                         applyEpubChapterSearch(
                             webView = view,
                             query = searchQuery,
                             request = searchRequest,
                             backwards = searchBackwards,
-                            onSearchResult = latestOnSearchResult,
+                            onSearchResult =
+                                latestOnSearchResult,
                         )
                     }
 
@@ -148,24 +347,54 @@ internal fun EpubWebView(
                         view: WebView?,
                         request: WebResourceRequest?,
                     ): Boolean {
-                        val targetUrl = request?.url ?: return false
-                        val scheme = targetUrl.scheme?.lowercase()
-                        if (scheme == "http" || scheme == "https") {
-                            latestOnOpenExternalLink(targetUrl)
+                        val targetUrl =
+                            request?.url ?: return false
+
+                        val scheme =
+                            targetUrl.scheme?.lowercase()
+
+                        if (
+                            scheme == "http" ||
+                            scheme == "https"
+                        ) {
+                            latestOnOpenExternalLink(
+                                targetUrl
+                            )
                             return true
                         }
 
-                        val fragment = targetUrl.fragment
-                        val targetUrlString = targetUrl.toString()
-                        val baseTarget = targetUrlString.substringBefore('#')
-                        val currentBase = currentChapterFileUrl.substringBefore('#')
+                        val fragment =
+                            targetUrl.fragment
 
-                        if (baseTarget != currentBase && latestOnOpenLocalHref(targetUrlString)) {
+                        val targetUrlString =
+                            targetUrl.toString()
+
+                        val baseTarget =
+                            targetUrlString
+                                .substringBefore('#')
+
+                        val currentBase =
+                            currentChapterFileUrl
+                                .substringBefore('#')
+
+                        if (
+                            baseTarget != currentBase &&
+                            latestOnOpenLocalHref(
+                                targetUrlString
+                            )
+                        ) {
                             return true
                         }
 
-                        if (!fragment.isNullOrBlank() && view != null) {
-                            openChapterNote(view, fragment, openNote)
+                        if (
+                            !fragment.isNullOrBlank() &&
+                            view != null
+                        ) {
+                            openChapterNote(
+                                view,
+                                fragment,
+                                openNote,
+                            )
                             return true
                         }
 
@@ -176,41 +405,73 @@ internal fun EpubWebView(
                         view: WebView?,
                         request: WebResourceRequest?,
                     ): WebResourceResponse? {
-                        val scheme = request?.url?.scheme?.lowercase()
-                        return if (scheme == "http" || scheme == "https") {
+                        val scheme =
+                            request?.url?.scheme?.lowercase()
+
+                        return if (
+                            scheme == "http" ||
+                            scheme == "https"
+                        ) {
                             WebResourceResponse(
                                 "text/plain",
                                 "utf-8",
-                                ByteArrayInputStream(ByteArray(0)),
+                                ByteArrayInputStream(
+                                    ByteArray(0)
+                                ),
                             )
                         } else {
-                            super.shouldInterceptRequest(view, request)
+                            super.shouldInterceptRequest(
+                                view,
+                                request,
+                            )
                         }
                     }
                 }
 
-                setOnScrollChangeListener { _, _, scrollY, _, _ ->
+                setOnScrollChangeListener {
+                        _,
+                        _,
+                        _,
+                        _,
+                        _,
+                    ->
                     publishScrollState()
                 }
 
                 val gestureDetector = GestureDetector(
                     context,
-                    object : GestureDetector.SimpleOnGestureListener() {
+                    object :
+                        GestureDetector.SimpleOnGestureListener() {
+
                         var handledByUp = false
 
-                        override fun onSingleTapUp(event: MotionEvent): Boolean {
-                            if (SystemClock.uptimeMillis() - lastNoteOpenAt < 700L) {
+                        override fun onSingleTapUp(
+                            event: MotionEvent,
+                        ): Boolean {
+                            if (
+                                SystemClock.uptimeMillis() -
+                                    lastNoteOpenAt < 700L
+                            ) {
                                 return true
                             }
-                            if (latestNavigationMode == ReaderNavigationMode.TAP) {
-                                val viewWidth = this@apply.width.toFloat()
+
+                            if (
+                                latestNavigationMode ==
+                                ReaderNavigationMode.TAP
+                            ) {
+                                val viewWidth =
+                                    this@apply.width.toFloat()
+
                                 if (viewWidth > 0f) {
-                                    val xRatio = event.x / viewWidth
+                                    val xRatio =
+                                        event.x / viewWidth
+
                                     if (xRatio < 0.33f) {
                                         latestOnSwipePrevious()
                                         handledByUp = true
                                         return true
                                     }
+
                                     if (xRatio > 0.67f) {
                                         latestOnSwipeNext()
                                         handledByUp = true
@@ -218,22 +479,32 @@ internal fun EpubWebView(
                                     }
                                 }
                             }
+
                             return false
                         }
 
-                        override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
+                        override fun onSingleTapConfirmed(
+                            event: MotionEvent,
+                        ): Boolean {
                             if (handledByUp) {
                                 handledByUp = false
                                 return true
                             }
-                            if (SystemClock.uptimeMillis() - lastNoteOpenAt < 700L) {
+
+                            if (
+                                SystemClock.uptimeMillis() -
+                                    lastNoteOpenAt < 700L
+                            ) {
                                 return true
                             }
+
                             latestOnReaderTap()
                             return false
                         }
 
-                        override fun onDoubleTap(event: MotionEvent): Boolean {
+                        override fun onDoubleTap(
+                            event: MotionEvent,
+                        ): Boolean {
                             resetWebViewZoom(this@apply)
                             return true
                         }
@@ -244,15 +515,28 @@ internal fun EpubWebView(
                             velocityX: Float,
                             velocityY: Float,
                         ): Boolean {
-                            if (latestNavigationMode != ReaderNavigationMode.SWIPE) {
+                            if (
+                                latestNavigationMode !=
+                                ReaderNavigationMode.SWIPE
+                            ) {
                                 return false
                             }
-                            val startEvent = downEvent ?: return false
-                            val deltaX = upEvent.x - startEvent.x
-                            val deltaY = upEvent.y - startEvent.y
-                            val horizontal = abs(deltaX) > 90f &&
-                                abs(deltaX) > abs(deltaY) * 1.25f &&
-                                abs(velocityX) > 350f
+
+                            val startEvent =
+                                downEvent ?: return false
+
+                            val deltaX =
+                                upEvent.x - startEvent.x
+
+                            val deltaY =
+                                upEvent.y - startEvent.y
+
+                            val horizontal =
+                                abs(deltaX) > 90f &&
+                                    abs(deltaX) >
+                                    abs(deltaY) * 1.25f &&
+                                    abs(velocityX) > 350f
+
                             if (!horizontal) {
                                 return false
                             }
@@ -262,6 +546,7 @@ internal fun EpubWebView(
                             } else {
                                 latestOnSwipePrevious()
                             }
+
                             return true
                         }
                     },
@@ -269,46 +554,105 @@ internal fun EpubWebView(
 
                 setOnTouchListener { _, event ->
                     gestureDetector.onTouchEvent(event)
+                    true
                 }
 
                 tag = chapterSignature
+
                 loadDataWithBaseURL(
                     chapter.baseUrl,
-                    chapter.html,
+                    themedHtml,
                     "text/html",
                     "utf-8",
                     null,
                 )
             }
         },
+
         update = { webView ->
+
+            /*
+             * Jika chapter ATAU theme berubah,
+             * reload HTML.
+             */
             if (webView.tag != chapterSignature) {
                 webView.tag = chapterSignature
+
+                webView.setBackgroundColor(
+                    backgroundColor
+                )
+
                 webView.loadDataWithBaseURL(
                     chapter.baseUrl,
-                    chapter.html,
+                    themedHtml,
                     "text/html",
                     "utf-8",
                     null,
                 )
-                webView.post { restoreWebViewScroll(webView, initialScrollFraction) }
-                webView.postDelayed({ restoreWebViewScroll(webView, initialScrollFraction) }, 180L)
+
+                webView.post {
+                    restoreWebViewScroll(
+                        webView,
+                        initialScrollFraction,
+                    )
+                }
+
+                webView.postDelayed(
+                    {
+                        restoreWebViewScroll(
+                            webView,
+                            initialScrollFraction,
+                        )
+                    },
+                    180L,
+                )
             }
 
             scrollRequest?.let { request ->
-                val previousRequestId = webView.getTag(R.id.tag_epub_scroll_request_id) as? Int
-                if (previousRequestId != request.id) {
-                    webView.setTag(R.id.tag_epub_scroll_request_id, request.id)
-                    applyEpubScrollRequest(webView, request.progress)
+                val previousRequestId =
+                    webView.getTag(
+                        R.id.tag_epub_scroll_request_id
+                    ) as? Int
+
+                if (
+                    previousRequestId != request.id
+                ) {
+                    webView.setTag(
+                        R.id.tag_epub_scroll_request_id,
+                        request.id,
+                    )
+
+                    applyEpubScrollRequest(
+                        webView,
+                        request.progress,
+                    )
                 }
             }
+
             if (latestScrollEventId != 0) {
-                val previousEventId = webView.getTag(R.id.tag_epub_scroll_event_id) as? Int
-                if (previousEventId != latestScrollEventId) {
-                    webView.setTag(R.id.tag_epub_scroll_event_id, latestScrollEventId)
-                    webView.post { scrollByWebView(webView, 0, latestScrollEventPixels) }
+                val previousEventId =
+                    webView.getTag(
+                        R.id.tag_epub_scroll_event_id
+                    ) as? Int
+
+                if (
+                    previousEventId != latestScrollEventId
+                ) {
+                    webView.setTag(
+                        R.id.tag_epub_scroll_event_id,
+                        latestScrollEventId,
+                    )
+
+                    webView.post {
+                        scrollByWebView(
+                            webView,
+                            0,
+                            latestScrollEventPixels,
+                        )
+                    }
                 }
             }
+
             applyEpubChapterSearch(
                 webView = webView,
                 query = searchQuery,
@@ -317,15 +661,23 @@ internal fun EpubWebView(
                 onSearchResult = onSearchResult,
             )
         },
+
         onRelease = { webView ->
             webView.stopLoading()
             webView.setFindListener(null)
             webView.setOnTouchListener(null)
             webView.setOnScrollChangeListener(null)
             webView.webViewClient = WebViewClient()
-            runCatching { webView.removeJavascriptInterface("AreadaNote") }
+
+            runCatching {
+                webView.removeJavascriptInterface(
+                    "AreadaNote"
+                )
+            }
+
             webView.destroy()
         },
+
         modifier = modifier.fillMaxSize(),
     )
 }
@@ -353,16 +705,22 @@ internal fun trimEpubRenderCache(
     cache: MutableMap<EpubRenderCacheKey, RenderedChapter>,
     centerKey: EpubRenderCacheKey,
 ) {
-    val keepRange = (centerKey.chapterIndex - 1)..(centerKey.chapterIndex + 1)
+    val keepRange =
+        (centerKey.chapterIndex - 1)..
+            (centerKey.chapterIndex + 1)
+
     cache.keys
         .filterNot { key ->
             key.themeMode == centerKey.themeMode &&
                 key.fontChoice == centerKey.fontChoice &&
                 key.fontSizeSp == centerKey.fontSizeSp &&
-                key.lineSpacingBucket == centerKey.lineSpacingBucket &&
+                key.lineSpacingBucket ==
+                    centerKey.lineSpacingBucket &&
                 key.chapterIndex in keepRange
         }
-        .forEach { key -> cache.remove(key) }
+        .forEach { key ->
+            cache.remove(key)
+        }
 }
 
 internal fun applyEpubChapterSearch(
@@ -373,14 +731,26 @@ internal fun applyEpubChapterSearch(
     onSearchResult: (current: Int, count: Int) -> Unit,
 ) {
     val cleanQuery = query.trim()
-    val previous = webView.getTag(R.id.tag_epub_search_state) as? EpubSearchViewState
+
+    val previous =
+        webView.getTag(
+            R.id.tag_epub_search_state
+        ) as? EpubSearchViewState
 
     if (cleanQuery.isBlank()) {
         if (previous?.query?.isNotBlank() == true) {
             webView.clearMatches()
             onSearchResult(0, 0)
         }
-        webView.setTag(R.id.tag_epub_search_state, EpubSearchViewState("", request))
+
+        webView.setTag(
+            R.id.tag_epub_search_state,
+            EpubSearchViewState(
+                "",
+                request,
+            ),
+        )
+
         return
     }
 
@@ -390,5 +760,11 @@ internal fun applyEpubChapterSearch(
         webView.findNext(backwards)
     }
 
-    webView.setTag(R.id.tag_epub_search_state, EpubSearchViewState(cleanQuery, request))
+    webView.setTag(
+        R.id.tag_epub_search_state,
+        EpubSearchViewState(
+            cleanQuery,
+            request,
+        ),
+    )
 }
